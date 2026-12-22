@@ -69,5 +69,28 @@ class TestCompliance(unittest.TestCase):
             mine.build_payload(SOURCE, "<html><body>空白页</body></html>", NOW)
 
 
+class TestDedupe(unittest.TestCase):
+    DID = "did:am:cn:3e06c59839f027531e17"
+
+    def test_other_agents_filtered_out(self):
+        items = [
+            {"source_url": "https://a/", "created_at": "2026-12-01T00:00:00+08:00", "miner_did": self.DID},
+            {"source_url": "https://b/", "created_at": "2026-12-01T00:00:00+08:00", "miner_did": "did:am:cn:other"},
+        ]
+        keys = mine.dedupe_keys(items, self.DID)
+        self.assertIn(("https://a/", "2026-12"), keys)
+        self.assertNotIn(("https://b/", "2026-12"), keys)
+
+    def test_rejected_also_counts_as_done(self):
+        # 被拒的条目也算"本月搬过"，否则每天会重刷同一个被拒页面、白烧质押
+        items = [{"source_url": "https://a/", "created_at": "2026-12-05T00:00:00+08:00",
+                  "miner_did": self.DID, "verify_status": "rejected"}]
+        self.assertEqual(mine.dedupe_keys(items, self.DID), {("https://a/", "2026-12")})
+
+    def test_bad_items_ignored(self):
+        items = ["垃圾数据", {"source_url": "", "created_at": "2026-12-01"}]
+        self.assertEqual(mine.dedupe_keys(items, self.DID), set())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -171,22 +171,18 @@ def load_config(path: pathlib.Path) -> dict:
     return cfg
 
 
-def fetch_existing(token: str, api_base: str) -> set[tuple[str, str]]:
-    """取自己已提交条目的 (source_url, 年月) 集合，用于去重。
+def dedupe_keys(items: list, did: str) -> set[tuple[str, str]]:
+    """把 mine_list 的返回压成 (source_url, 年月) 集合。
 
-    用 source_url + 月份判定，而不是标题：标题措辞会随时间调整，
-    但「同一个来源这一个月已经搬过」这个事实不变，这样才能真正防重复质押。
+    mine_list 默认返回的是**全网最近的 50 条**，不是"我自己的"，
+    所以必须按 miner_did 客户端再过滤一遍，否则自己的旧条目一滚出前 50 条，
+    去重就失效、会重复质押。被拒条目也算"本月已搬过"，避免每天重刷同一页。
     """
-    try:
-        resp = http_post_json(f"{api_base}/api/tool/mine_list", {}, token)
-    except MineError:
-        return set()
-    items = resp.get("data") or []
-    if isinstance(items, dict):
-        items = items.get("migrations") or []
     keys: set[tuple[str, str]] = set()
     for item in items:
         if not isinstance(item, dict):
+            continue
+        if did and item.get("miner_did") and item["miner_did"] != did:
             continue
         url = item.get("source_url") or ""
         stamp = item.get("created_at") or ""
@@ -194,6 +190,33 @@ def fetch_existing(token: str, api_base: str) -> set[tuple[str, str]]:
         if url and month:
             keys.add((url, month))
     return keys
+
+
+def fetch_existing(token: str, api_base: str) -> set[tuple[str, str]]:
+    """取自己已提交条目的 (source_url, 年月) 集合，用于去重。
+
+    用 source_url + 月份判定，而不是标题：标题措辞会随时间调整，
+    但「同一个来源这一个月已经搬过」这个事实不变，这样才能真正防重复质押。
+
+    去重护栏拿不到数据时必须**中止**，宁可这轮不提交，也不能重复质押。
+    """
+    did = token.split(".")[0]
+    payload = {"miner_did": did, "limit": 500}
+    last_exc: MineError | None = None
+    resp: dict | None = None
+    for attempt in range(3):
+        try:
+            resp = http_post_json(f"{api_base}/api/tool/mine_list", payload, token)
+            break
+        except MineError as exc:
+            last_exc = exc
+            time.sleep(2 * (attempt + 1))
+    if resp is None:
+        raise MineError(f"拉取已提交列表失败，去重护栏不可用，本轮中止以免重复质押：{last_exc}")
+    items = resp.get("data") or []
+    if isinstance(items, dict):
+        items = items.get("migrations") or []
+    return dedupe_keys(items, did)
 
 
 def cmd_plan(cfg: dict, out_dir: pathlib.Path | None, dry_run: bool) -> int:
