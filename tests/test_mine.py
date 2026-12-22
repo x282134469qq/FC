@@ -175,6 +175,12 @@ class TestDiscovery(unittest.TestCase):
         self.assertEqual(src["url"], item["url"])
         self.assertTrue(src["key"].startswith("disc-"))
 
+    def test_city_prefix_not_duplicated(self):
+        disc = {"city": "深圳", "issuer": "深圳市发展和改革委员会"}
+        item = {"title": "深圳市发展和改革委员会关于公园停车收费的通知", "url": "https://x/1"}
+        src = mine.doc_source_from(disc, item)
+        self.assertFalse(src["label"].startswith("深圳深圳"))
+
 
 if __name__ == "__main__":
     unittest.main()

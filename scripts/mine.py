@@ -394,15 +394,18 @@ def pick_new(items: list[dict], known_urls: set[str], max_try: int = 12) -> list
 
 
 def doc_source_from(disc: dict, item: dict) -> dict:
+    title = item["title"]
+    city = disc.get("city", "")
+    label = title[len(city):].strip() if city and title.startswith(city) else title
     return {
-        "key": "disc-" + _slug(item["title"]),
+        "key": "disc-" + _slug(title),
         "mode": "doc",
-        "city": disc.get("city", ""),
+        "city": city,
         "country": disc.get("country", "CN"),
         "region": disc.get("region", "cn"),
         "jurisdiction": disc.get("jurisdiction", "CN"),
         "category": disc.get("category", "discovery"),
-        "label": item["title"][:28],
+        "label": (label or title)[:28],
         "issuer": disc.get("issuer", ""),
         "url": item["url"],
         "tags": disc.get("tags", []),
