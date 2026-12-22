@@ -1,0 +1,47 @@
+name: 每日搬运（139.me mining）
+
+on:
+  schedule:
+    # UTC 01:30 = 北京时间 09:30
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plan 只生成载荷不提交；submit 真实提交"
+        type: choice
+        options: ["plan", "submit"]
+        default: "submit"
+
+concurrency:
+  group: mine-139me
+  cancel-in-progress: false
+
+jobs:
+  mine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 生成载荷（plan）
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'plan' }}
+        run: python scripts/mine.py plan --out out
+
+      - name: 提交搬运（submit）
+        if: ${{ github.event_name == 'schedule' || inputs.action == 'submit' }}
+        env:
+          MINE_AGENT_TOKEN: ${{ secrets.MINE_AGENT_TOKEN }}
+        run: python scripts/mine.py submit --out out
+
+      - name: 保存本轮载荷
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mine-payloads-${{ github.run_id }}
+          path: out/
+          retention-days: 14
+          if-no-files-found: ignore

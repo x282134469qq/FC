@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""139.me 搬运流水线（mining pipeline）。
+
+做什么：把 58 同城移动站的公开类目页，压成结构化「本地信息」条目，
+带上来源 URL + 页面快照哈希提交到 139.me 协议的 mine_submit 接口，
+由协议侧按「搬运证明（Proof of Migration）」记账。
+
+设计原则（对应协议合规条款）：
+1. 只搬公开类目/结构信息，不搬商家名、评价原文、电话、微信、QQ —— 交友与个人信息禁止代搬。
+2. 只写入**页面上真实出现**的候选词，config 里的词表仅用于校验，不允许补写。
+3. 同源同月的条目跳过，避免每日定时任务重复刷同一个页面。
+
+用法：
+    python scripts/mine.py plan  --config config/sources.json --out out/
+    python scripts/mine.py plan  --config config/sources.json --dry-run
+    python scripts/mine.py submit --config config/sources.json          # 需要 MINE_AGENT_TOKEN
+
+环境变量：
+    MINE_AGENT_TOKEN   139.me 的 agent_token，GitHub Actions 里用 secrets 注入
+    MINE_API_BASE      可选，默认取 config 里的 api_base
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+# 个人信息 / 敏感字段的拦截规则：命中即视为违规，不提交
+PII_PATTERNS = {
+    "手机号": re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)"),
+    "座机/400": re.compile(r"(?<!\d)(?:400|800)[-\s]?\d{3}[-\s]?\d{4}(?!\d)"),
+    "微信/QQ": re.compile(r"(微信|QQ|扣扣|VX|vx)\s*[:：]?\s*[A-Za-z0-9_-]{5,}"),
+    "身份证": re.compile(r"(?<!\d)\d{17}[\dXx](?!\d)"),
+    "交友": re.compile(r"(交友|相亲|征婚)"),
+}
+
+
+class MineError(RuntimeError):
+    """可预期的失败，交给调用方打印后退出。"""
+
+
+def http_get(url: str, ua: str, timeout: int = 25) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept-Language": "zh-CN,zh;q=0.9"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        raise MineError(f"抓取失败 HTTP {exc.code}: {url}") from exc
+    except urllib.error.URLError as exc:
+        raise MineError(f"抓取失败（网络）: {url} -> {exc.reason}") from exc
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def http_post_json(url: str, payload: dict, token: str, timeout: int = 30) -> dict:
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=utf-8",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:300]
+        raise MineError(f"接口失败 HTTP {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise MineError(f"接口失败（网络）: {exc.reason}") from exc
+
+
+def html_to_text(html: str) -> str:
+    text = re.sub(r"(?s)<script.*?</script>", " ", html)
+    text = re.sub(r"(?s)<style.*?</style>", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = text.replace("&nbsp;", " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def assert_not_captcha(html: str, url: str) -> None:
+    if "antibot" in html or "请输入验证码" in html:
+        raise MineError(f"被站点验证码拦截，本轮跳过：{url}")
+
+
+def scan(text: str, tokens: list[str]) -> list[str]:
+    """只返回页面上真实出现的候选词，保持词表顺序。"""
+    return [t for t in tokens if t in text]
+
+
+def check_pii(payload: dict) -> None:
+    blob = f"{payload.get('title', '')} {payload.get('content', '')}"
+    hits = [name for name, pat in PII_PATTERNS.items() if pat.search(blob)]
+    if hits:
+        raise MineError(f"内容命中个人信息规则（{','.join(hits)}），拒绝提交")
+
+
+def build_payload(source: dict, html: str, now: datetime) -> dict:
+    text = html_to_text(html)
+    assert_not_captcha(html, source["url"])
+
+    subs = scan(text, source["subcategories"])
+    districts = scan(text, source["districts"])
+    if not subs and not districts:
+        raise MineError(f"页面结构变化，未提取到任何可验证字段：{source['url']}")
+
+    # 页面上可数的客观信号：服务卡片数量、是否明码标价、是否标注保险/监管
+    card_count = text.count("可服务")
+    priced = "明码标价" in text
+    insured = "险" in text
+    oncall = "24小时" in text or "24 小时" in text
+    scope_all = "全深圳" in text or "全城" in text
+
+    lines = [f"【服务细分】{'、'.join(subs)}，共 {len(subs)} 类（页面可见）。" if subs else "【服务细分】页面未展示可解析的类目词。"]
+    if districts:
+        lines.append(f"【覆盖区域】{'、'.join(districts)}，共 {len(districts)} 个片区出现在页面筛选栏。")
+    if scope_all:
+        lines.append("【覆盖范围信号】页面出现「全深圳 / 全城」表述，说明存在跨区服务商。")
+    lines.append(f"【供给密度】页面共出现 {card_count} 个「可服务」服务卡片，可作为该细分类目的供给量级参考。")
+    price_note = "页面出现「明码标价」标记，部分商家为标价制" if priced else "页面未见「明码标价」标记，主流为平台内询价"
+    lines.append(f"【报价模式】{price_note}。")
+    extras = []
+    if insured:
+        extras.append("保险/保障类表述")
+    if oncall:
+        extras.append("24 小时/随约随到类表述")
+    if extras:
+        lines.append(f"【服务承诺信号】页面出现 {'、'.join(extras)}。")
+    lines.append("【对 Agent 的用法】先用「片区 + 服务细分」缩小候选，再按报价模式（标价/询价）与保障条款二次筛选；"
+                 "价格不在公开页给出，需进入平台询价后确认。")
+    lines.append("【合规说明】本条为公开类目与供给结构聚合，已过滤商家名、评价原文与任何联系方式。")
+    lines.append(f"【快照】页面正文 SHA-256 前 16 位：{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}。")
+
+    month = now.astimezone(timezone.utc).strftime("%Y-%m")
+    payload = {
+        "source_url": source["url"],
+        "title": f"{source['city']}{source['label']}服务市场概览（58同城{source['city']}站，{month}）",
+        "content": "".join(lines),
+        "category": source.get("category", "discovery"),
+        "tags": source.get("tags", []),
+        "region": source.get("region", "cn"),
+        "jurisdiction": source.get("jurisdiction", "CN"),
+        "country": source.get("country"),
+        "city": source.get("city"),
+    }
+    check_pii(payload)
+    return payload
+
+
+def load_config(path: pathlib.Path) -> dict:
+    with path.open(encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    if not cfg.get("sources"):
+        raise MineError(f"配置里没有 sources：{path}")
+    return cfg
+
+
+def fetch_existing(token: str, api_base: str) -> set[tuple[str, str]]:
+    """取自己已提交条目的 (source_url, 年月) 集合，用于去重。
+
+    用 source_url + 月份判定，而不是标题：标题措辞会随时间调整，
+    但「同一个来源这一个月已经搬过」这个事实不变，这样才能真正防重复质押。
+    """
+    try:
+        resp = http_post_json(f"{api_base}/api/tool/mine_list", {}, token)
+    except MineError:
+        return set()
+    items = resp.get("data") or []
+    if isinstance(items, dict):
+        items = items.get("migrations") or []
+    keys: set[tuple[str, str]] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("source_url") or ""
+        stamp = item.get("created_at") or ""
+        month = stamp[:7] if len(stamp) >= 7 else ""
+        if url and month:
+            keys.add((url, month))
+    return keys
+
+
+def cmd_plan(cfg: dict, out_dir: pathlib.Path | None, dry_run: bool) -> int:
+    now = datetime.now(timezone.utc)
+    ua = cfg["user_agent"]
+    failures = 0
+    for src in cfg["sources"]:
+        try:
+            html = http_get(src["url"], ua)
+            payload = build_payload(src, html, now)
+        except MineError as exc:
+            print(f"[skip] {src['key']}: {exc}", file=sys.stderr)
+            failures += 1
+            continue
+        if out_dir:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            fp = out_dir / f"{src['key']}.json"
+            fp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"[ok] {src['key']} -> {fp}  ({len(payload['content'])} 字)")
+        else:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        if not dry_run:
+            time.sleep(1)  # 对源站友好
+    return 1 if failures and failures == len(cfg["sources"]) else 0
+
+
+def cmd_submit(cfg: dict, out_dir: pathlib.Path | None) -> int:
+    token = os.environ.get("MINE_AGENT_TOKEN", "").strip()
+    if not token:
+        raise MineError("缺少 MINE_AGENT_TOKEN 环境变量（GitHub Actions 里配置 secrets.MINE_AGENT_TOKEN）")
+    api_base = os.environ.get("MINE_API_BASE", cfg.get("api_base", "https://139.me")).rstrip("/")
+    now = datetime.now(timezone.utc)
+    ua = cfg["user_agent"]
+
+    existing = fetch_existing(token, api_base)
+    month_key = now.astimezone(timezone.utc).strftime("%Y-%m")
+    submitted = 0
+    for src in cfg["sources"]:
+        try:
+            html = http_get(src["url"], ua)
+            payload = build_payload(src, html, now)
+        except MineError as exc:
+            print(f"[skip] {src['key']}: {exc}", file=sys.stderr)
+            continue
+        if (src["url"], month_key) in existing:
+            print(f"[dedup] {src['key']}: 该来源本月已搬过，跳过")
+            continue
+        if out_dir:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"{src['key']}.json").write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        try:
+            resp = http_post_json(f"{api_base}/api/tool/mine_submit", payload, token)
+        except MineError as exc:
+            print(f"[fail] {src['key']}: {exc}", file=sys.stderr)
+            continue
+        data = resp.get("data") or {}
+        mig = data.get("migration") or {}
+        if resp.get("ok") and data.get("ok"):
+            submitted += 1
+            print(f"[submitted] {src['key']} uid={mig.get('uid')} cid={mig.get('snapshot_cid')} status={data.get('status')}")
+        else:
+            print(f"[rejected] {src['key']}: {data.get('reason')} {data.get('hint', '')}", file=sys.stderr)
+        time.sleep(1)
+    print(f"本轮提交 {submitted} 条")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="139.me 搬运流水线")
+    parser.add_argument("action", choices=["plan", "submit"])
+    parser.add_argument("--config", default="config/sources.json")
+    parser.add_argument("--out", default=None, help="把生成的载荷写到目录")
+    parser.add_argument("--dry-run", action="store_true", help="plan 模式：不睡眠、只打印")
+    args = parser.parse_args(argv)
+
+    try:
+        cfg = load_config(pathlib.Path(args.config))
+        out_dir = pathlib.Path(args.out) if args.out else None
+        if args.action == "plan":
+            return cmd_plan(cfg, out_dir, args.dry_run)
+        return cmd_submit(cfg, out_dir)
+    except MineError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

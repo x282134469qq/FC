@@ -1,0 +1,13 @@
+# 运行产物
+out/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# 本地凭据（永不入库）
+.env
+*.token
+credentials.json
