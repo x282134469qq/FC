@@ -139,5 +139,42 @@ class TestDocMode(unittest.TestCase):
         self.assertTrue(trimmed.startswith("第一阶梯价格为2.67元/立方米"))
 
 
+LISTING_FIXTURE = (ROOT / "tests" / "fixtures" / "listing_sample.html").read_text(encoding="utf-8")
+LISTING_URL = "https://fgw.sz.gov.cn/fzgggz/jgzcgl/zysphfwjg/index.html"
+
+
+class TestDiscovery(unittest.TestCase):
+    def test_links_normalized_and_filtered(self):
+        items = mine.discover_links(LISTING_FIXTURE, LISTING_URL)
+        urls = [i["url"] for i in items]
+        # 相对链接补全成绝对地址
+        self.assertIn("https://fgw.sz.gov.cn/fzgggz/jgzcgl/zysphfwjg/content/post_13115841.html", urls)
+        # PDF 附件与 javascript: 链接、导航链接都不算候选
+        self.assertFalse(any(".pdf" in u for u in urls))
+        self.assertFalse(any(u.startswith("javascript") for u in urls))
+        self.assertEqual(len(items), 3)
+
+    def test_title_has_no_trailing_date(self):
+        items = mine.discover_links(LISTING_FIXTURE, LISTING_URL)
+        self.assertNotRegex(items[0]["title"], r"20\d{2}-\d{1,2}-\d{1,2}$")
+        self.assertIn("收费目录清单", items[0]["title"])
+
+    def test_pick_new_skips_known_and_respects_budget(self):
+        items = mine.discover_links(LISTING_FIXTURE, LISTING_URL)
+        known = {items[0]["url"]}
+        picked = mine.pick_new(items, known, limit=1)
+        self.assertEqual([p["url"] for p in picked], [items[1]["url"]])
+        self.assertEqual(len(mine.pick_new(items, set(), limit=2)), 2)
+        self.assertEqual(len(mine.pick_new(items, set(), limit=5)), 3)
+
+    def test_doc_source_from_discovery(self):
+        disc = {"city": "深圳", "issuer": "深圳市发展和改革委员会", "tags": ["深圳"]}
+        item = mine.discover_links(LISTING_FIXTURE, LISTING_URL)[0]
+        src = mine.doc_source_from(disc, item)
+        self.assertEqual(src["mode"], "doc")
+        self.assertEqual(src["url"], item["url"])
+        self.assertTrue(src["key"].startswith("disc-"))
+
+
 if __name__ == "__main__":
     unittest.main()

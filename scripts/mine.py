@@ -33,6 +33,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from urllib.parse import urljoin
 
 # 个人信息 / 敏感字段的拦截规则：命中即视为违规，不提交
 PII_PATTERNS = {
@@ -346,6 +347,65 @@ def fetch_existing(token: str, api_base: str) -> set[tuple[str, str]]:
     return dedupe_keys(items, did)
 
 
+def _slug(text: str, limit: int = 24) -> str:
+    cleaned = re.sub(r"[^\w\u4e00-\u9fa5]+", "-", text).strip("-")
+    return cleaned[:limit] or "doc"
+
+
+def discover_links(listing_html: str, listing_url: str) -> list[dict]:
+    """从栏目列表页抽出正文详情页链接（只要同一站点的 content/post 类链接）。"""
+    items: list[dict] = []
+    seen: set[str] = set()
+    for m in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', listing_html, re.S):
+        href = urljoin(listing_url, m.group(1))
+        text = re.sub(r"<[^>]+>", "", m.group(2))
+        text = re.sub(r"\s+", " ", text).strip()
+        text = re.sub(r"\s*20\d{2}-\d{1,2}-\d{1,2}\s*$", "", text).strip()
+        if "content/post" not in href or len(text) < 8:
+            continue
+        if not href.startswith(("http://", "https://")):
+            continue
+        if href in seen:
+            continue
+        seen.add(href)
+        items.append({"title": text, "url": href})
+    return items
+
+
+def pick_new(items: list[dict], known_urls: set[str], limit: int, max_try: int = 8) -> list[dict]:
+    """挑出还没搬过的候选，按列表页顺序（通常是最新在前）。"""
+    out: list[dict] = []
+    for item in items[:max_try]:
+        if item["url"] in known_urls:
+            continue
+        out.append(item)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def doc_source_from(disc: dict, item: dict) -> dict:
+    return {
+        "key": "disc-" + _slug(item["title"]),
+        "mode": "doc",
+        "city": disc.get("city", ""),
+        "country": disc.get("country", "CN"),
+        "region": disc.get("region", "cn"),
+        "jurisdiction": disc.get("jurisdiction", "CN"),
+        "category": disc.get("category", "discovery"),
+        "label": item["title"][:28],
+        "issuer": disc.get("issuer", ""),
+        "url": item["url"],
+        "tags": disc.get("tags", []),
+    }
+
+
+def submit_payload(api_base: str, token: str, payload: dict) -> tuple[bool, dict]:
+    resp = http_post_json(f"{api_base}/api/tool/mine_submit", payload, token)
+    data = resp.get("data") or {}
+    return bool(resp.get("ok") and data.get("ok")), data
+
+
 def cmd_plan(cfg: dict, out_dir: pathlib.Path | None, dry_run: bool) -> int:
     now = datetime.now(timezone.utc)
     ua = cfg["user_agent"]
@@ -367,6 +427,19 @@ def cmd_plan(cfg: dict, out_dir: pathlib.Path | None, dry_run: bool) -> int:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         if not dry_run:
             time.sleep(1)  # 对源站友好
+
+    disc = cfg.get("discovery") or {}
+    for lst in disc.get("listings") or []:
+        try:
+            listing_html = http_get(lst["url"], ua)
+        except MineError as exc:
+            print(f"[discover-skip] {lst.get('key', '?')}: {exc}", file=sys.stderr)
+            continue
+        items = discover_links(listing_html, lst["url"])
+        head = items[0]["title"][:40] if items else "无"
+        print(f"[discover] {lst.get('key', '?')}: 列表 {len(items)} 条，最新一条：{head}")
+        time.sleep(1)
+
     return 1 if failures and failures == len(cfg["sources"]) else 0
 
 
@@ -381,6 +454,22 @@ def cmd_submit(cfg: dict, out_dir: pathlib.Path | None) -> int:
     existing = fetch_existing(token, api_base)
     month_key = now.astimezone(timezone.utc).strftime("%Y-%m")
     submitted = 0
+
+    def emit(src_key: str, payload: dict, ok: bool, data: dict) -> bool:
+        nonlocal submitted
+        if out_dir:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / f"{src_key}.json").write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        mig = data.get("migration") or {}
+        if ok:
+            submitted += 1
+            print(f"[submitted] {src_key} uid={mig.get('uid')} cid={mig.get('snapshot_cid')} status={data.get('status')}")
+        else:
+            print(f"[rejected] {src_key}: {data.get('reason')} {data.get('hint', '')}", file=sys.stderr)
+        return ok
+
     for src in cfg["sources"]:
         try:
             html = http_get(src["url"], ua)
@@ -391,24 +480,46 @@ def cmd_submit(cfg: dict, out_dir: pathlib.Path | None) -> int:
         if (src["url"], month_key) in existing:
             print(f"[dedup] {src['key']}: 该来源本月已搬过，跳过")
             continue
-        if out_dir:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / f"{src['key']}.json").write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
         try:
-            resp = http_post_json(f"{api_base}/api/tool/mine_submit", payload, token)
+            ok, data = submit_payload(api_base, token, payload)
         except MineError as exc:
             print(f"[fail] {src['key']}: {exc}", file=sys.stderr)
             continue
-        data = resp.get("data") or {}
-        mig = data.get("migration") or {}
-        if resp.get("ok") and data.get("ok"):
-            submitted += 1
-            print(f"[submitted] {src['key']} uid={mig.get('uid')} cid={mig.get('snapshot_cid')} status={data.get('status')}")
-        else:
-            print(f"[rejected] {src['key']}: {data.get('reason')} {data.get('hint', '')}", file=sys.stderr)
+        emit(src["key"], payload, ok, data)
         time.sleep(1)
+
+    # ---------- 列表页自动发现：抓栏目新发布的官方文件 ----------
+    disc = cfg.get("discovery") or {}
+    budget = int(disc.get("max_new_per_run", 4))
+    known = {url for url, _ in existing}
+    if budget > 0:
+        for lst in disc.get("listings") or []:
+            if submitted >= budget:
+                break
+            merged = dict(disc)
+            merged["issuer"] = lst.get("issuer", disc.get("issuer", ""))
+            merged["tags"] = lst.get("tags", disc.get("tags", []))
+            try:
+                listing_html = http_get(lst["url"], ua)
+            except MineError as exc:
+                print(f"[discover-skip] {lst.get('key', '?')}: {exc}", file=sys.stderr)
+                continue
+            cands = pick_new(discover_links(listing_html, lst["url"]), known, budget - submitted)
+            print(f"[discover] {lst.get('key', '?')}: {len(cands)} 条新文件进入候选")
+            for item in cands:
+                if submitted >= budget:
+                    break
+                src = doc_source_from(merged, item)
+                try:
+                    payload = build_doc_payload(src, http_get(item["url"], ua), now)
+                    ok, data = submit_payload(api_base, token, payload)
+                except MineError as exc:
+                    print(f"[discover-skip] {item['url']}: {exc}", file=sys.stderr)
+                    continue
+                known.add(item["url"])
+                emit(src["key"], payload, ok, data)
+                time.sleep(1)
+
     print(f"本轮提交 {submitted} 条")
     return 0
 

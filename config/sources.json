@@ -1,7 +1,30 @@
 {
-  "$comment": "搬运源配置。mode=doc：官方一手文件（政府网站发布的现行有效文件），只摘录原文中含价格数字的句子；默认 mode（缺省）为商业类目页聚合。",
+  "$comment": "搬运源配置。mode=doc：官方一手文件（政府网站发布的现行有效文件），只摘录原文中含价格数字的句子；默认 mode（缺省）为商业类目页聚合。discovery.listings 是栏目列表页，每次运行从里面挑还没搬过的新文件自动提交。",
   "api_base": "https://139.me",
   "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+  "discovery": {
+    "city": "深圳",
+    "country": "CN",
+    "region": "cn",
+    "jurisdiction": "CN",
+    "category": "discovery",
+    "issuer": "深圳市发展和改革委员会",
+    "tags": ["深圳", "政府定价", "价格公示", "官方文件", "生活成本"],
+    "max_new_per_run": 4,
+    "listings": [
+      {
+        "key": "fgw-price",
+        "url": "https://fgw.sz.gov.cn/fzgggz/jgzcgl/zysphfwjg/index.html",
+        "tags": ["深圳", "政府定价", "价格公示", "官方文件", "生活成本"]
+      },
+      {
+        "key": "fgw-fee",
+        "url": "https://fgw.sz.gov.cn/fzgggz/jgzcgl/xzsyxsf/index.html",
+        "issuer": "深圳市财政局、深圳市发展和改革委员会",
+        "tags": ["深圳", "行政事业性收费", "收费目录", "官方文件"]
+      }
+    ]
+  },
   "sources": [
     {
       "key": "sz-fgw-water",

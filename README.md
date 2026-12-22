@@ -48,6 +48,24 @@ python scripts/mine.py submit --out out
 
 `doc` 模式的硬约束：**只摘录原文里含「数字+元」的短句**，一句不改写；不足 2 条就报错跳过，绝不凑数。
 
+## 列表页自动发现（每天都有新条目）
+
+固定源搬完就会一直 `[dedup]`，所以加了自动发现：`config/sources.json` 里的 `discovery.listings`
+放栏目列表页，每次运行抓列表 → `pick_new` 挑出**没搬过的**最新文件 → 逐篇按 `doc` 模式提取 → 提交。
+
+```jsonc
+"discovery": {
+  "max_new_per_run": 4,          // 单轮最多新增几条（每条质押 1 分，等于单轮花费上限）
+  "listings": [
+    {"key": "fgw-price", "url": "https://fgw.sz.gov.cn/fzgggz/jgzcgl/zysphfwjg/index.html"}
+  ]
+}
+```
+
+- 只认同站 `content/post` 详情页；PDF 附件、`javascript:` 链接、导航链接自动排除
+- 候选页若凑不出 2 条价格条文，直接跳过，不消耗配额
+- 去重靠 `mine_list` 里的全量 `source_url`，搬过的文件不会再搬
+
 ## 仓库结构
 
 ```
