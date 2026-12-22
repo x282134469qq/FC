@@ -33,7 +33,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 # 个人信息 / 敏感字段的拦截规则：命中即视为违规，不提交
 PII_PATTERNS = {
@@ -353,7 +353,12 @@ def _slug(text: str, limit: int = 24) -> str:
 
 
 def discover_links(listing_html: str, listing_url: str) -> list[dict]:
-    """从栏目列表页抽出正文详情页链接（只要同一站点的 content/post 类链接）。"""
+    """从栏目列表页抽出正文详情页链接。
+
+    只保留**同站**的 content/post 链接：跨省/跨站的链接在 runner 上经常不可达，
+    留着只会白耗抓取时间与重试预算。
+    """
+    host = urlparse(listing_url).netloc
     items: list[dict] = []
     seen: set[str] = set()
     for m in re.finditer(r'<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', listing_html, re.S):
@@ -363,7 +368,7 @@ def discover_links(listing_html: str, listing_url: str) -> list[dict]:
         text = re.sub(r"\s*20\d{2}-\d{1,2}-\d{1,2}\s*$", "", text).strip()
         if "content/post" not in href or len(text) < 8:
             continue
-        if not href.startswith(("http://", "https://")):
+        if not href.startswith(("http://", "https://")) or urlparse(href).netloc != host:
             continue
         if href in seen:
             continue
@@ -372,14 +377,18 @@ def discover_links(listing_html: str, listing_url: str) -> list[dict]:
     return items
 
 
-def pick_new(items: list[dict], known_urls: set[str], limit: int, max_try: int = 8) -> list[dict]:
-    """挑出还没搬过的候选，按列表页顺序（通常是最新在前）。"""
+def pick_new(items: list[dict], known_urls: set[str], max_try: int = 12) -> list[dict]:
+    """挑出还没搬过的候选（按列表页顺序，通常最新在前），最多 max_try 条。
+
+    多扫几条是必要的：价格类栏目里光看标题挑不出「正文有没有价格表」，
+    只有真去抓详情页才知道，所以给足尝试次数、配额只按成功数计。
+    """
     out: list[dict] = []
-    for item in items[:max_try]:
+    for item in items:
         if item["url"] in known_urls:
             continue
         out.append(item)
-        if len(out) >= limit:
+        if len(out) >= max_try:
             break
     return out
 
@@ -504,7 +513,11 @@ def cmd_submit(cfg: dict, out_dir: pathlib.Path | None) -> int:
             except MineError as exc:
                 print(f"[discover-skip] {lst.get('key', '?')}: {exc}", file=sys.stderr)
                 continue
-            cands = pick_new(discover_links(listing_html, lst["url"]), known, budget - submitted)
+            cands = pick_new(
+                discover_links(listing_html, lst["url"]),
+                known,
+                max_try=int(lst.get("max_try", disc.get("max_try_per_listing", 12))),
+            )
             print(f"[discover] {lst.get('key', '?')}: {len(cands)} 条新文件进入候选")
             for item in cands:
                 if submitted >= budget:

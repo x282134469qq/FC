@@ -11,11 +11,22 @@
     "issuer": "深圳市发展和改革委员会",
     "tags": ["深圳", "政府定价", "价格公示", "官方文件", "生活成本"],
     "max_new_per_run": 4,
+    "max_try_per_listing": 12,
     "listings": [
       {
         "key": "fgw-price",
         "url": "https://fgw.sz.gov.cn/fzgggz/jgzcgl/zysphfwjg/index.html",
         "tags": ["深圳", "政府定价", "价格公示", "官方文件", "生活成本"]
+      },
+      {
+        "key": "fgw-goods",
+        "url": "https://fgw.sz.gov.cn/zwgk/zdlyxxgkzl/spjg/index.html",
+        "tags": ["深圳", "商品价格", "价格公示", "官方文件", "生活成本"]
+      },
+      {
+        "key": "fgw-policy",
+        "url": "https://fgw.sz.gov.cn/fzgggz/jgzcgl/jgzcfg/index.html",
+        "tags": ["深圳", "价格政策法规", "官方文件"]
       },
       {
         "key": "fgw-fee",

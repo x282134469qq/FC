@@ -159,13 +159,13 @@ class TestDiscovery(unittest.TestCase):
         self.assertNotRegex(items[0]["title"], r"20\d{2}-\d{1,2}-\d{1,2}$")
         self.assertIn("收费目录清单", items[0]["title"])
 
-    def test_pick_new_skips_known_and_respects_budget(self):
+    def test_pick_new_skips_known_and_respects_max_try(self):
         items = mine.discover_links(LISTING_FIXTURE, LISTING_URL)
         known = {items[0]["url"]}
-        picked = mine.pick_new(items, known, limit=1)
+        picked = mine.pick_new(items, known, max_try=1)
         self.assertEqual([p["url"] for p in picked], [items[1]["url"]])
-        self.assertEqual(len(mine.pick_new(items, set(), limit=2)), 2)
-        self.assertEqual(len(mine.pick_new(items, set(), limit=5)), 3)
+        self.assertEqual(len(mine.pick_new(items, set(), max_try=2)), 2)
+        self.assertEqual(len(mine.pick_new(items, set(), max_try=5)), 3)
 
     def test_doc_source_from_discovery(self):
         disc = {"city": "深圳", "issuer": "深圳市发展和改革委员会", "tags": ["深圳"]}
