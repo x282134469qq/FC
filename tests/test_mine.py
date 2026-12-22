@@ -69,6 +69,22 @@ class TestCompliance(unittest.TestCase):
             mine.build_payload(SOURCE, "<html><body>空白页</body></html>", NOW)
 
 
+DOC_FIXTURE = (ROOT / "tests" / "fixtures" / "doc_sample.html").read_text(encoding="utf-8")
+DOC_SOURCE = {
+    "key": "t-doc",
+    "mode": "doc",
+    "city": "深圳",
+    "country": "CN",
+    "region": "cn",
+    "jurisdiction": "CN",
+    "category": "discovery",
+    "label": "自来水价格标准",
+    "issuer": "某某市发展和改革委员会",
+    "url": "https://example.gov.cn/post.html",
+    "tags": ["深圳", "官方文件"],
+}
+
+
 class TestDedupe(unittest.TestCase):
     DID = "did:am:cn:3e06c59839f027531e17"
 
@@ -90,6 +106,37 @@ class TestDedupe(unittest.TestCase):
     def test_bad_items_ignored(self):
         items = ["垃圾数据", {"source_url": "", "created_at": "2026-12-01"}]
         self.assertEqual(mine.dedupe_keys(items, self.DID), set())
+
+
+class TestDocMode(unittest.TestCase):
+    def test_extracts_price_clauses_only(self):
+        payload = mine.build_payload(DOC_SOURCE, DOC_FIXTURE, NOW)
+        self.assertIn("2.67元/立方米", payload["content"])
+        self.assertIn("3.57元/立方米", payload["content"])
+        # 不含价格数字的客套话不得进入正文
+        self.assertNotIn("感谢广大市民", payload["content"])
+
+    def test_meta_fields(self):
+        payload = mine.build_payload(DOC_SOURCE, DOC_FIXTURE, NOW)
+        self.assertIn("深发改〔2026〕88号", payload["content"])
+        self.assertIn("自2026年7月1日起", payload["content"])
+        self.assertIn("2026-06-01", payload["content"])
+
+    def test_title_head_and_month(self):
+        payload = mine.build_payload(DOC_SOURCE, DOC_FIXTURE, NOW)
+        self.assertTrue(payload["title"].startswith("深圳自来水价格标准（官方文件"))
+        self.assertIn("2026-12", payload["title"])
+
+    def test_too_few_price_clauses_is_error(self):
+        html = "<html><title>无价格文件</title><body><p>本通知自2026年1月1日起实施。</p></body></html>"
+        with self.assertRaises(mine.MineError):
+            mine.build_payload(DOC_SOURCE, html, NOW)
+
+    def test_long_clause_trimmed_at_unit(self):
+        long_piece = "第一阶梯价格为2.67元/立方米，" + "另附详细说明" * 30
+        trimmed = mine._trim_fact(long_piece)
+        self.assertTrue(trimmed.endswith("……"))
+        self.assertTrue(trimmed.startswith("第一阶梯价格为2.67元/立方米"))
 
 
 if __name__ == "__main__":

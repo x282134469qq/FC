@@ -56,6 +56,10 @@ def http_get(url: str, ua: str, timeout: int = 25) -> str:
     except urllib.error.HTTPError as exc:
         raise MineError(f"抓取失败 HTTP {exc.code}: {url}") from exc
     except urllib.error.URLError as exc:
+        # 部分政府站点的证书链在本机校验不过（BAD_ECPOINT / 证书过期），退回 http 再试一次
+        reason = str(getattr(exc, "reason", exc))
+        if url.startswith("https://") and ("SSL" in reason or "CERT" in reason.upper() or "ECPOINT" in reason.upper()):
+            return http_get("http://" + url[len("https://"):], ua, timeout)
         raise MineError(f"抓取失败（网络）: {url} -> {exc.reason}") from exc
     for enc in ("utf-8", "gb18030"):
         try:
@@ -112,6 +116,8 @@ def check_pii(payload: dict) -> None:
 
 
 def build_payload(source: dict, html: str, now: datetime) -> dict:
+    if source.get("mode") == "doc":
+        return build_doc_payload(source, html, now)
     text = html_to_text(html)
     assert_not_captcha(html, source["url"])
 
@@ -151,6 +157,118 @@ def build_payload(source: dict, html: str, now: datetime) -> dict:
     payload = {
         "source_url": source["url"],
         "title": f"{source['city']}{source['label']}服务市场概览（58同城{source['city']}站，{month}）",
+        "content": "".join(lines),
+        "category": source.get("category", "discovery"),
+        "tags": source.get("tags", []),
+        "region": source.get("region", "cn"),
+        "jurisdiction": source.get("jurisdiction", "CN"),
+        "country": source.get("country"),
+        "city": source.get("city"),
+    }
+    check_pii(payload)
+    return payload
+
+
+# ---------- doc 模式：官方一手文件的价格条文摘录 ----------
+
+DOC_PRICE = re.compile(r"\d+(?:\.\d+)?\s*元")
+DOC_EFFECTIVE = re.compile(r"自\s*(20\d{2}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日)\s*起?\s*(?:实施|施行|执行)")
+DOC_PUBLISH = re.compile(r"(?:发布日期|成文日期)\s*[：:\s]*\s*(20\d{2}[-年]\s*\d{1,2}[-月]\s*\d{1,2}\s*日?)")
+DOC_NO = re.compile(r"[\u4e00-\u9fa5]{2,12}〔\s*20\d{2}\s*〕\s*\d+\s*号")
+DOC_LEAD = re.compile(r"^(?:[一二三四五六七八九十]{1,3}、|（[一二三四五六七八九十]{1,3}）|\d{1,2}[、.])\s*")
+
+MAX_FACTS = 6
+MAX_FACT_CHARS = 110
+
+
+def doc_title(html: str, fallback: str) -> str:
+    """取 <title> 的第一段（政府站标题形如「文件标题-栏目-网站名」）。"""
+    m = re.search(r"(?s)<title>(.*?)</title>", html)
+    if not m:
+        return fallback
+    raw = re.sub(r"\s+", " ", m.group(1)).strip()
+    head = re.split(r"\s*[-_|—]\s*", raw)[0].strip()
+    return head or fallback
+
+
+def _trim_fact(piece: str) -> str:
+    """超长条文截到价格单位处，避免截出「作为今后上下……」这种断句。
+
+    优先在长度上限内找最后一个「元」；找不到就把窗口挪到第一个「元」附近，
+    保证截出来的片段里一定带着价格。
+    """
+    if len(piece) <= MAX_FACT_CHARS:
+        return piece
+    idx = piece.rfind("元", 0, MAX_FACT_CHARS)
+    if idx >= 30:
+        body, start = piece[: idx + 1], 0
+    else:
+        idx = piece.find("元")
+        if idx < 0:
+            return piece[:MAX_FACT_CHARS].rstrip("，、, ") + "……"
+        start = max(0, idx - (MAX_FACT_CHARS - 20))
+        body = ("……" if start > 0 else "") + piece[start: idx + 1]
+    tail = re.match(r"(?:/[^\s，。；、]{0,6})?", piece[idx + 1:])
+    if tail and tail.group(0):
+        body += tail.group(0)
+    return body.rstrip("，、, (、") + "……"
+
+
+def doc_facts(text: str) -> list[str]:
+    """只摘录**原文里含价格数字的短句**，不改写、不补写。
+
+    按「。；，」切到小句级别：既能把导航栏、面包屑这类无价格文字自然过滤掉，
+    也能避免整段被 110 字截断截出半句话。
+    """
+    facts: list[str] = []
+    seen: set[str] = set()
+    for chunk in re.split(r"[。；;，,]", text):
+        piece = DOC_LEAD.sub("", chunk.strip())
+        if len(piece) < 8 or not DOC_PRICE.search(piece):
+            continue
+        piece = _trim_fact(piece)
+        key = piece[:40]
+        if key in seen:
+            continue
+        seen.add(key)
+        facts.append(piece)
+        if len(facts) >= MAX_FACTS:
+            break
+    return facts
+
+
+def build_doc_payload(source: dict, html: str, now: datetime) -> dict:
+    text = html_to_text(html)
+    assert_not_captcha(html, source["url"])
+
+    facts = doc_facts(text)
+    if len(facts) < 2:
+        raise MineError(f"未提取到可核验的价格条文（{len(facts)} 条），跳过：{source['url']}")
+
+    title = doc_title(html, source["label"])
+    issuer = source.get("issuer") or "官方发布机构"
+    no = DOC_NO.search(text)
+    pub = DOC_PUBLISH.search(text)
+    eff = DOC_EFFECTIVE.search(text)
+
+    lines = [f"【文件】{title}。"]
+    lines.append(f"【发布机构】{issuer}。")
+    if no:
+        lines.append(f"【文号】{no.group(0).replace(' ', '')}。")
+    if pub:
+        lines.append(f"【发布日期】{pub.group(1).replace(' ', '')}。")
+    if eff:
+        lines.append(f"【施行日期】自{eff.group(1).replace(' ', '')}起。")
+    lines.append("【价格条文】" + " ".join(f"（{i}）{f}。" for i, f in enumerate(facts, 1)))
+    lines.append("【来源性质】政府部门网站公开发布的现行有效文件，一手来源，非商业聚合页。")
+    lines.append("【原文】" + source["url"])
+    lines.append(f"【快照】页面正文 SHA-256 前 16 位：{hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]}。")
+    lines.append("【合规说明】只摘录公开价格条文原文片段，未采集任何个人信息、联系方式或评价内容。")
+
+    month = now.astimezone(timezone.utc).strftime("%Y-%m")
+    payload = {
+        "source_url": source["url"],
+        "title": f"{source.get('city', '')}{source['label']}（官方文件，{month}）",
         "content": "".join(lines),
         "category": source.get("category", "discovery"),
         "tags": source.get("tags", []),

@@ -27,20 +27,26 @@ python scripts/mine.py submit --out out
 | `category` | 统一走 `discovery`（情报/调研），避开 `business` 的个人信息校验 |
 | `country` / `city` / `region` / `jurisdiction` | 地理与辖区，用于协议侧按辖区聚合 |
 
-## 当前搬运源
+## 当前搬运源（官方一手文件）
 
-| key | 类目 | 来源 |
+| key | 文件 | 来源 |
 |---|---|---|
-| `sz-banjia` | 搬家 | `m.58.com/sz/banjia/` |
-| `sz-baojie` | 保洁清洗 | `m.58.com/sz/baojie/` |
-| `sz-weixiu` | 电脑维修 | `m.58.com/sz/weixiu/` |
-| `sz-kaisuo` | 开锁换锁 | `m.58.com/sz/kaisuo/` |
-| `sz-shutong` | 管道疏通 | `m.58.com/sz/shutong/` |
-| `sz-chongwu` | 宠物服务 | `m.58.com/sz/chongwu/` |
-| `sz-qicheweixiu` | 汽车维修保养 | `m.58.com/sz/qicheweixiu/` |
+| `sz-fgw-water` | 深圳自来水价格调整与政策优化 | `fgw.sz.gov.cn`（市发改委） |
+| `sz-fgw-gas` | 深圳管道天然气销售价格联动调整 | `fgw.sz.gov.cn`（市发改委） |
+| `sz-fgw-park` | 深圳公园停车收费政策优化 | `fgw.sz.gov.cn`（市发改委 + 市城管局） |
 
-加源不用改代码：往 `config/sources.json` 的 `sources` 追加一条（`key/city/country/region/jurisdiction/category/label/url/tags/subcategories/districts`），
-本地 `python scripts/mine.py plan --out out` 验证能生成载荷，再提 PR 即可。可达性实测结论记在 `docs/protocol-notes.md`。
+> 曾经的 `m.58.com/sz/*` 类目页源已下线：协议验证者判定「商业聚合页，非官方一手文件，类目数与覆盖范围系平台自述，无可核验依据」，一律不予通过（见 `docs/protocol-notes.md`）。
+
+加源不用改代码：往 `config/sources.json` 的 `sources` 追加一条，本地 `python scripts/mine.py plan --out out` 验证能生成载荷，再提 PR 即可。
+
+## 两种模式
+
+| mode | 适用 | 正文形态 |
+|---|---|---|
+| `doc` | 政府/运营商/标准文本等**官方一手文件** | 文件标题 + 文号 + 发布/施行日期 + 原文含价格数字的条文摘录 + 原文 URL + 快照哈希 |
+| 缺省（类目聚合） | 商业类目页（当前已停用） | 类目词、片区、供给卡片数、报价模式 |
+
+`doc` 模式的硬约束：**只摘录原文里含「数字+元」的短句**，一句不改写；不足 2 条就报错跳过，绝不凑数。
 
 ## 仓库结构
 
