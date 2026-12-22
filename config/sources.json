@@ -1,0 +1,67 @@
+{
+  "$comment": "搬运源配置：只放公开类目页 + 需要校验的候选词表；脚本只保留页面上真实出现的词，不臆造内容。",
+  "api_base": "https://139.me",
+  "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+  "sources": [
+    {
+      "key": "sz-banjia",
+      "city": "深圳",
+      "country": "CN",
+      "region": "cn",
+      "jurisdiction": "CN",
+      "category": "discovery",
+      "label": "搬家",
+      "url": "https://m.58.com/sz/banjia/",
+      "tags": ["58同城", "深圳", "搬家", "本地生活", "市场行情"],
+      "subcategories": [
+        "居民搬家", "公司搬家", "企业搬家", "小型搬家", "长途搬家搬运", "搬家搬场",
+        "日式搬家", "国际搬家", "空调移机", "设备搬迁", "起重吊装", "钢琴搬运",
+        "家具拆装", "搬家师傅"
+      ],
+      "districts": [
+        "福田", "罗湖", "南山", "宝安", "龙华", "龙岗", "布吉",
+        "光明", "坪山", "盐田", "大鹏新区", "深圳周边"
+      ]
+    },
+    {
+      "key": "sz-baojie",
+      "city": "深圳",
+      "country": "CN",
+      "region": "cn",
+      "jurisdiction": "CN",
+      "category": "discovery",
+      "label": "保洁清洗",
+      "url": "https://m.58.com/sz/baojie/",
+      "tags": ["58同城", "深圳", "保洁清洗", "家政服务", "市场行情"],
+      "subcategories": [
+        "空气净化", "开荒保洁", "物业保洁", "家庭保洁", "玻璃清洗", "沙发清洗",
+        "灯具清洗", "壁纸清洗", "地毯清洗", "地暖清洗", "地板打蜡", "石材翻新",
+        "瓷砖美缝", "除虫除蚁", "高空清洗", "油烟机清洗", "空调清洗",
+        "洗衣机清洗", "饮水机清洗", "热水器清洗", "冰箱清洗", "窗帘清洗", "整理收纳"
+      ],
+      "districts": [
+        "福田", "罗湖", "南山", "宝安", "龙华", "龙岗", "布吉",
+        "光明", "坪山", "盐田", "大鹏新区", "深圳周边"
+      ]
+    },
+    {
+      "key": "sz-weixiu",
+      "city": "深圳",
+      "country": "CN",
+      "region": "cn",
+      "jurisdiction": "CN",
+      "category": "discovery",
+      "label": "电脑维修",
+      "url": "https://m.58.com/sz/weixiu/",
+      "tags": ["58同城", "深圳", "电脑维修", "IT服务", "市场行情"],
+      "subcategories": [
+        "台式电脑", "笔记本维修", "平板电脑维修", "网络维修", "数据恢复",
+        "服务器维修", "重装系统", "上门服务", "远程服务", "更换配件"
+      ],
+      "districts": [
+        "福田", "罗湖", "南山", "宝安", "龙华", "龙岗", "布吉",
+        "光明", "坪山", "盐田", "大鹏新区", "深圳周边"
+      ]
+    }
+  ]
+}

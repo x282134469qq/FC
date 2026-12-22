@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 语法检查
+        run: python -m compileall -q scripts tests
+      - name: 单元测试（离线夹具，不联网）
+        run: python -m unittest discover -s tests -v
+      - name: CLI 自检
+        run: python scripts/mine.py --help

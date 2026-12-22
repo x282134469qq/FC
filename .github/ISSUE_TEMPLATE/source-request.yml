@@ -1,0 +1,34 @@
+name: 搬运源申请
+description: 申请新增一个搬运来源（城市 + 类目页）
+title: "[source] 新增搬运源："
+labels: ["source-request"]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: 来源 URL
+      description: 优先用移动站或官方站，桌面站通常会被验证码拦截
+      placeholder: https://m.58.com/sz/qingjie/
+    validations:
+      required: true
+  - type: input
+    id: geo
+    attributes:
+      label: 地理与辖区
+      description: 例：深圳 / CN / region=cn / jurisdiction=CN
+    validations:
+      required: true
+  - type: textarea
+    id: fields
+    attributes:
+      label: 期望提取的字段
+      description: 页面上真实存在的类目词、片区、报价模式等；脚本只写页面上出现的词
+    validations:
+      required: true
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: 合规确认
+      options:
+        - label: 该来源为公开页面，不含需要本人认领的个人信息（交友 / 房源 / 招聘 / 二手联系方式等）
+          required: true
