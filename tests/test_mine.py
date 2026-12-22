@@ -181,6 +181,19 @@ class TestDiscovery(unittest.TestCase):
         src = mine.doc_source_from(disc, item)
         self.assertFalse(src["label"].startswith("深圳深圳"))
 
+    def test_date_parsed_and_stripped(self):
+        items = mine.discover_links(LISTING_FIXTURE, LISTING_URL)
+        self.assertEqual(items[0]["date"], "2026-12-10")
+        self.assertNotIn("2026-12-10", items[0]["title"])
+
+    def test_old_docs_filtered_by_min_date(self):
+        items = mine.discover_links(LISTING_FIXTURE, LISTING_URL)
+        picked = mine.pick_new(items, set(), max_try=10, min_date="2026-01-01")
+        urls = [p["url"] for p in picked]
+        # 2025-05-16 那条应当被挡掉
+        self.assertFalse(any("post_12179724" in u for u in urls))
+        self.assertEqual(len(picked), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,7 +32,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
 
 # 个人信息 / 敏感字段的拦截规则：命中即视为违规，不提交
@@ -365,7 +365,11 @@ def discover_links(listing_html: str, listing_url: str) -> list[dict]:
         href = urljoin(listing_url, m.group(1))
         text = re.sub(r"<[^>]+>", "", m.group(2))
         text = re.sub(r"\s+", " ", text).strip()
-        text = re.sub(r"\s*20\d{2}-\d{1,2}-\d{1,2}\s*$", "", text).strip()
+        date = ""
+        dm = re.search(r"(20\d{2})-(\d{1,2})-(\d{1,2})\s*$", text)
+        if dm:
+            date = f"{dm.group(1)}-{int(dm.group(2)):02d}-{int(dm.group(3)):02d}"
+            text = text[: dm.start()].strip()
         if "content/post" not in href or len(text) < 8:
             continue
         if not href.startswith(("http://", "https://")) or urlparse(href).netloc != host:
@@ -373,19 +377,24 @@ def discover_links(listing_html: str, listing_url: str) -> list[dict]:
         if href in seen:
             continue
         seen.add(href)
-        items.append({"title": text, "url": href})
+        items.append({"title": text, "url": href, "date": date})
     return items
 
 
-def pick_new(items: list[dict], known_urls: set[str], max_try: int = 12) -> list[dict]:
+def pick_new(items: list[dict], known_urls: set[str], max_try: int = 12, min_date: str = "") -> list[dict]:
     """挑出还没搬过的候选（按列表页顺序，通常最新在前），最多 max_try 条。
 
     多扫几条是必要的：价格类栏目里光看标题挑不出「正文有没有价格表」，
     只有真去抓详情页才知道，所以给足尝试次数、配额只按成功数计。
+
+    min_date 用来挡掉过老的文件：早年的价目多已被后续文件取代，
+    搬过去大概率被判「已失效」，白花质押。
     """
     out: list[dict] = []
     for item in items:
         if item["url"] in known_urls:
+            continue
+        if min_date and item.get("date") and item["date"] < min_date:
             continue
         out.append(item)
         if len(out) >= max_try:
@@ -503,6 +512,8 @@ def cmd_submit(cfg: dict, out_dir: pathlib.Path | None) -> int:
     # ---------- 列表页自动发现：抓栏目新发布的官方文件 ----------
     disc = cfg.get("discovery") or {}
     budget = int(disc.get("max_new_per_run", 4))
+    max_age_days = int(disc.get("max_age_days", 1095))
+    min_date = (now.date() - timedelta(days=max_age_days)).isoformat()
     known = {url for url, _ in existing}
     if budget > 0:
         for lst in disc.get("listings") or []:
@@ -520,6 +531,7 @@ def cmd_submit(cfg: dict, out_dir: pathlib.Path | None) -> int:
                 discover_links(listing_html, lst["url"]),
                 known,
                 max_try=int(lst.get("max_try", disc.get("max_try_per_listing", 12))),
+                min_date=min_date,
             )
             print(f"[discover] {lst.get('key', '?')}: {len(cands)} 条新文件进入候选")
             for item in cands:

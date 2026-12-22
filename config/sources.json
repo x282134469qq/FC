@@ -11,6 +11,7 @@
     "issuer": "深圳市发展和改革委员会",
     "tags": ["深圳", "政府定价", "价格公示", "官方文件", "生活成本"],
     "max_new_per_run": 6,
+    "max_age_days": 1095,
     "max_try_per_listing": 12,
     "listings": [
       {
