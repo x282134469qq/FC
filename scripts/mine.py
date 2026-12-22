@@ -48,25 +48,34 @@ class MineError(RuntimeError):
     """可预期的失败，交给调用方打印后退出。"""
 
 
-def http_get(url: str, ua: str, timeout: int = 25) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept-Language": "zh-CN,zh;q=0.9"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read()
-    except urllib.error.HTTPError as exc:
-        raise MineError(f"抓取失败 HTTP {exc.code}: {url}") from exc
-    except urllib.error.URLError as exc:
-        # 部分政府站点的证书链在本机校验不过（BAD_ECPOINT / 证书过期），退回 http 再试一次
-        reason = str(getattr(exc, "reason", exc))
-        if url.startswith("https://") and ("SSL" in reason or "CERT" in reason.upper() or "ECPOINT" in reason.upper()):
-            return http_get("http://" + url[len("https://"):], ua, timeout)
-        raise MineError(f"抓取失败（网络）: {url} -> {exc.reason}") from exc
+def _decode(raw: bytes) -> str:
     for enc in ("utf-8", "gb18030"):
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
+
+
+def http_get(url: str, ua: str, timeout: int = 25, attempts: int = 3) -> str:
+    """抓页面：网络抖动重试 3 次；政府站证书异常时降级 http 再试。"""
+    last_reason = ""
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept-Language": "zh-CN,zh;q=0.9"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return _decode(resp.read())
+        except urllib.error.HTTPError as exc:
+            raise MineError(f"抓取失败 HTTP {exc.code}: {url}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            reason = str(getattr(exc, "reason", exc))
+            last_reason = reason
+            # 部分政府站点的证书链在本机校验不过（BAD_ECPOINT / 证书过期），退回 http 再试一次
+            if url.startswith("https://") and ("SSL" in reason or "CERT" in reason.upper() or "ECPOINT" in reason.upper()):
+                return http_get("http://" + url[len("https://"):], ua, timeout, attempts)
+            if attempt < attempts - 1:
+                time.sleep(2 * (attempt + 1))
+    raise MineError(f"抓取失败（网络，已重试 {attempts} 次）: {url} -> {last_reason}")
 
 
 def http_post_json(url: str, payload: dict, token: str, timeout: int = 30) -> dict:
