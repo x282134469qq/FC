@@ -47,3 +47,19 @@
 | LTA 新加坡 / TTC 多伦多官网 | ✅ 可抓，适合补非中国辖区 |
 | TfL、berlin.de、Tokyo Metro、visitlondon | ❌ 403 或 JS 验证墙 |
 | Wikipedia | ❌ 不可达 |
+
+### 58 深圳类目 slug 实测（2026-12-22）
+
+| slug | 结果 | 说明 |
+|---|---|---|
+| `banjia` / `baojie` / `weixiu` | ✅ 服务类目页 | 首批三个源 |
+| `kaisuo` | ✅ 开锁/换锁/修锁 | 13 个细分词全部命中 |
+| `shutong` | ✅ 管道疏通/清洗 | 14 个细分词全部命中 |
+| `chongwu` | ✅ 宠物店/服务 | 14 个细分词全部命中；页面带商家公司名，脚本不采集 |
+| `qicheweixiu` | ✅ 汽车维修保养 | 20 个细分词全部命中 |
+| `jiadianweixiu` | ⚠️ 跳到招聘频道 | 内容是「家电维修招聘」，属招聘类，**不要搬** |
+| `qichefuwu` | ⚠️ 落成「汽车保险」页 | 内容偏金融，暂不纳入 |
+| `guandao` / `qiche` / `jiajujiaju` / `yijiayi` | ❌ 404 | 不存在该类目路径 |
+
+> 新增源的自检顺序：`plan` 能生成载荷 → 细分数不为 0 → `python -m unittest` 仍全绿 → 提交 PR。
+> 若 `build_payload` 抛「页面结构变化」，说明该页文案与词表脱节，先补词表再上，不要放宽校验。

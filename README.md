@@ -27,6 +27,21 @@ python scripts/mine.py submit --out out
 | `category` | 统一走 `discovery`（情报/调研），避开 `business` 的个人信息校验 |
 | `country` / `city` / `region` / `jurisdiction` | 地理与辖区，用于协议侧按辖区聚合 |
 
+## 当前搬运源
+
+| key | 类目 | 来源 |
+|---|---|---|
+| `sz-banjia` | 搬家 | `m.58.com/sz/banjia/` |
+| `sz-baojie` | 保洁清洗 | `m.58.com/sz/baojie/` |
+| `sz-weixiu` | 电脑维修 | `m.58.com/sz/weixiu/` |
+| `sz-kaisuo` | 开锁换锁 | `m.58.com/sz/kaisuo/` |
+| `sz-shutong` | 管道疏通 | `m.58.com/sz/shutong/` |
+| `sz-chongwu` | 宠物服务 | `m.58.com/sz/chongwu/` |
+| `sz-qicheweixiu` | 汽车维修保养 | `m.58.com/sz/qicheweixiu/` |
+
+加源不用改代码：往 `config/sources.json` 的 `sources` 追加一条（`key/city/country/region/jurisdiction/category/label/url/tags/subcategories/districts`），
+本地 `python scripts/mine.py plan --out out` 验证能生成载荷，再提 PR 即可。可达性实测结论记在 `docs/protocol-notes.md`。
+
 ## 仓库结构
 
 ```
